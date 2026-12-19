@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reference Guide | jolt-ruby</title>
+  <meta name="description" content="Ruby bindings for Jolt Physics, powered by joltc, FFI, and larb.">
+  <link rel="icon" href="../gem.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header>
+  <nav aria-label="Project">
+    <a class="brand" href="../"><img src="../gem.svg" width="36" height="36" alt="">jolt-ruby</a>
+    <a href="https://github.com/ydah/jolt-ruby">GitHub <span aria-hidden="true">↗</span></a>
+  </nav>
+</header>
+<main class="manual">
+  <aside><details open><summary>On this page</summary>
+<a href="#first-simulation">First simulation</a>
+<a href="#layers">Layers</a>
+<a href="#shapes-and-bodies">Shapes and bodies</a>
+<a href="#contacts-and-queries">Contacts and queries</a>
+<a href="#constraints">Constraints</a>
+<a href="#virtual-characters">Virtual characters</a>
+<a href="#fixed-stepping-and-rendering">Fixed stepping and rendering</a>
+</details></aside>
+  <article>
+    <h1>Reference Guide</h1>
+    <p>Examples and options from the <a href="https://github.com/ydah/jolt-ruby#readme">jolt-ruby README on main</a>. Check the <a href="https://rubygems.org/gems/jolt-ruby">published version</a> for release availability.</p>
+<h2 id="first-simulation">First simulation</h2>
+<pre><code class="language-ruby">require &quot;jolt&quot;
+
+system = Jolt::System.new(gravity: [0, -9.81, 0])
+floor = system.bodies.create(
+  shape: Jolt::Shape.box([50, 0.5, 50]),
+  position: [0, -0.5, 0],
+  motion: :static,
+  layer: :non_moving
+)
+ball = system.bodies.create(
+  shape: Jolt::Shape.sphere(0.5),
+  position: [0, 5, 0],
+  mass: 2,
+  restitution: 0.6,
+  ccd: true
+)
+
+system.update(1.0 / 60)
+puts ball.position
+
+system.destroy
+Jolt.shutdown
+</code></pre>
+<p><code>Jolt.init</code> is called automatically. A <code>System</code> owns its bodies, constraints,
+characters, and retained shapes. Destroying the system invalidates their Ruby
+handles; subsequent access raises <code>Jolt::UseAfterDestroyError</code>. Explicit
+<code>destroy</code>/<code>release</code> is supported, and shutdown is also registered with
+<code>at_exit</code>.</p>
+<h2 id="layers">Layers</h2>
+<p><code>Layers.default</code> provides <code>:non_moving</code> and <code>:moving</code>. Custom collision matrices
+remain entirely native during simulation:</p>
+<pre><code class="language-ruby">layers = Jolt::Layers.define do |layer|
+  layer.broad_phase :static_bp, :dynamic_bp
+  layer.object :ground, broad_phase: :static_bp
+  layer.object :player, :enemy, broad_phase: :dynamic_bp
+  layer.collide :player, with: %i[ground enemy]
+  layer.collide :enemy, with: %i[ground player enemy]
+end
+
+system = Jolt::System.new(layers:)
+</code></pre>
+<h2 id="shapes-and-bodies">Shapes and bodies</h2>
+<p>Primitive shapes:</p>
+<pre><code class="language-ruby">Jolt::Shape.box([1, 0.5, 1])
+Jolt::Shape.sphere(0.5)
+Jolt::Shape.capsule(half_height: 0.8, radius: 0.3)
+Jolt::Shape.cylinder(half_height: 1, radius: 0.5)
+</code></pre>
+<p>The advanced builders are <code>convex_hull</code>, <code>mesh</code>, <code>heightfield</code>, <code>compound</code>,
+<code>scaled</code>, and <code>offset</code>. Hull vertices and mesh vertices accept nested arrays or
+packed little-endian f32 strings; mesh indices also accept packed u32 strings.
+Mesh and heightfield shapes are static-only.</p>
+<p>Bodies support <code>:static</code>, <code>:kinematic</code>, and <code>:dynamic</code> motion. Common operations
+include:</p>
+<pre><code class="language-ruby">body.linear_velocity = [1, 0, 0]
+body.angular_velocity = [0, 1, 0]
+body.apply_impulse([0, 10, 0])
+body.add_force([5, 0, 0], point: [0, 1, 0])
+body.friction = 0.4
+body.sensor = true
+body.kinematic_move_to([2, 0, 0], [0, 0, 0, 1], 1.0 / 60)
+</code></pre>
+<p>Arbitrary Ruby objects can be stored in <code>body.user_data</code>. They never cross the
+native boundary.</p>
+<h2 id="contacts-and-queries">Contacts and queries</h2>
+<p>Jolt invokes contact listeners from worker threads. jolt-ruby records those
+calls into a bounded native lock-free queue, then creates immutable Ruby
+snapshots after <code>System#update</code>:</p>
+<pre><code class="language-ruby">system.update(1.0 / 60)
+system.contact_events.added.each do |contact|
+  puts [contact.body_a, contact.body_b, contact.point, contact.normal].inspect
+end
+
+warn &quot;contact queue overflow&quot; if system.contact_events.dropped_count.positive?
+</code></pre>
+<p>Synchronous queries return registered <code>Jolt::Body</code> handles:</p>
+<pre><code class="language-ruby">hit = system.raycast(
+  origin: [0, 10, 0],
+  direction: [0, -20, 0],
+  layer_mask: %i[non_moving moving]
+)
+
+nearby = system.overlap_sphere([0, 0, 0], 2, layer_mask: :moving)
+system.overlap_point([0, 0, 0]) { |body| puts body.user_data }
+</code></pre>
+<p>Overlap queries use Jolt's broad phase and therefore report bodies whose bounds
+overlap the query.</p>
+<h2 id="constraints">Constraints</h2>
+<p>The collection supports fixed, point, distance, hinge, and slider constraints:</p>
+<pre><code class="language-ruby">hinge = system.constraints.hinge(
+  body_a: door,
+  body_b: frame,
+  anchor: [0, 1, 0],
+  axis: [0, 1, 0],
+  limits: (-Math::PI / 2)..(Math::PI / 2)
+)
+hinge.motor_speed = 1.5
+hinge.disable_motor
+hinge.destroy
+</code></pre>
+<p>Destroying either body destroys its attached constraints first.</p>
+<h2 id="virtual-characters">Virtual characters</h2>
+<p><code>CharacterVirtual#update</code> uses Jolt's extended update with stair walking and
+stick-to-floor enabled:</p>
+<pre><code class="language-ruby">character = Jolt::CharacterVirtual.new(
+  system,
+  shape: Jolt::Shape.capsule(half_height: 0.8, radius: 0.3),
+  position: [0, 2, 0],
+  max_slope: Math::PI / 4,
+  mass: 70
+)
+
+character.velocity = [3, character.velocity.y - 9.81 / 60, 0]
+character.update(1.0 / 60)
+puts character.ground_state # :on_ground, :sliding, or :in_air
+</code></pre>
+<h2 id="fixed-stepping-and-rendering">Fixed stepping and rendering</h2>
+<p><code>System#update</code> releases Ruby's GVL while Jolt runs. Use <code>FixedStepper</code> to keep
+simulation stable and interpolate rendering transforms:</p>
+<pre><code class="language-ruby">stepper = Jolt::FixedStepper.new(hz: 60, max_substeps: 5)
+
+alpha = stepper.advance(frame_delta) { |step| system.update(step) }
+render_transform = ball.interpolated(alpha)
+</code></pre>
+<p>Each system permits one native operation at a time. Do not read, mutate, or
+destroy a system or one of its handles from another thread while
+<code>System#update</code> or <code>CharacterVirtual#update</code> is running. Such access raises
+<code>Jolt::ConcurrentAccessError</code>.</p>
+<p>The returned transform exposes <code>position</code> and <code>rotation</code> as <code>Larb::Vec3</code> and
+<code>Larb::Quat</code>, matching the stagecraft binding contract. See
+<a href="https://github.com/ydah/jolt-ruby/blob/main/examples/stagecraft_binding.rb"><code>examples/stagecraft_binding.rb</code></a>.</p>
+  </article>
+</main>
+<footer>
+  <a href="https://rubygems.org/gems/jolt-ruby">RubyGems</a>
+  <a href="https://github.com/ydah/jolt-ruby#readme">README</a>
+  <a href="https://github.com/ydah/jolt-ruby/issues">Issues</a>
+</footer>
+</body>
+</html>
