@@ -36,16 +36,25 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
+      - name: Configure larb's Windows build
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $header = (Join-Path $env:GITHUB_WORKSPACE '.github/larb-windows.h').Replace('\', '/')
+          "BUNDLE_BUILD__LARB=--with-cflags=-include$header" >> $env:GITHUB_ENV
       - name: Set up Ruby
         uses: ruby/setup-ruby@v1
         with:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
       - name: Install libclang for the bindings generator
-        if: matrix.os == 'ubuntu-24.04-arm'
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libclang-18-dev
+          sudo apt-get install -y libclang-dev
+          libclang="$(find /usr/lib/llvm-*/lib -maxdepth 1 -name libclang.so -print -quit)"
+          test -n "$libclang"
+          echo "LIBCLANG=$libclang" >> "$GITHUB_ENV"
       - name: Run the default task
         run: bundle exec rake
       - name: Build and smoke-test platform gem

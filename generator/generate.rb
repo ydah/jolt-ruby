@@ -200,6 +200,9 @@ class BindingGenerator
   end
 
   def ruby_type(type, field: false, argument: false)
+    # libclang resolves uint64_t to different C primitives across platforms.
+    return ":uint64" if type.spelling == "uint64_t"
+
     canonical = type.canonical
     kind = canonical.kind
     return ":pointer" if argument && kind == :type_constant_array
