@@ -56,10 +56,13 @@ jobs:
           libclang="$(find /usr/lib/llvm-*/lib -maxdepth 1 -name libclang.so -print -quit)"
           test -n "$libclang"
           echo "LIBCLANG=$libclang" >> "$GITHUB_ENV"
-      - name: Locate libclang (Windows)
+      - name: Install libclang (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          # LLVM 22 fixes a crash when unloading libclang on Windows.
+          choco upgrade llvm --version=22.1.8 --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $libclang = Join-Path $env:ProgramFiles 'LLVM/bin/libclang.dll'
           if (-not (Test-Path $libclang)) { throw "libclang not found: $libclang" }
           "LIBCLANG=$libclang" >> $env:GITHUB_ENV
