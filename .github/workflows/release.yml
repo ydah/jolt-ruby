@@ -31,6 +31,13 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
+      - name: Configure larb's Windows build
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $include = Join-Path $env:GITHUB_WORKSPACE '.github'
+          "C_INCLUDE_PATH=$include" >> $env:GITHUB_ENV
+          'BUNDLE_BUILD__LARB=--with-cflags="-include larb-windows.h"' >> $env:GITHUB_ENV
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: '4.0'

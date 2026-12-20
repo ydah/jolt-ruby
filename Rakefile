@@ -149,7 +149,9 @@ namespace :native do
   desc "Build a platform gem containing the native libraries"
   task gem: :compile do
     NativeBuild.stage
-    sh({ "JOLT_RUBY_PLATFORM_GEM" => "1" }, "gem", "build", "jolt.gemspec")
+    Bundler.with_unbundled_env do
+      sh({ "JOLT_RUBY_PLATFORM_GEM" => "1" }, "gem", "build", "jolt.gemspec")
+    end
   end
 
   desc "Build, install, and execute the current platform gem"
